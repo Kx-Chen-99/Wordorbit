@@ -42,7 +42,7 @@ class WordorbitApp {
         this.currentFolderId = null; // Currently selected folder
         this.expandedFolders = new Set(); // Track expanded folders
         this.isDragging = false; // Track if a drag operation is active
-        this.isDarkMode = false; // Theme state (light theme by default)
+        this.folderToDelete = null; // Track folder being deleted
         
         // Virtual scroll properties
         this.itemHeight = 44; // Height of each tree item
@@ -56,7 +56,6 @@ class WordorbitApp {
         this.loadData();
         this.bindElements();
         this.bindEvents();
-        this.initTheme();
         this.renderFileTree();
         this.updateFolderStatus();
         
@@ -68,31 +67,6 @@ class WordorbitApp {
         // If there are notes, open the first one
         if (this.notes.length > 0) {
             this.openNote(this.notes[0].id);
-        }
-    }
-    
-    initTheme() {
-        const savedTheme = localStorage.getItem('wordorbit_theme');
-        if (savedTheme === 'dark') {
-            this.isDarkMode = true;
-            document.body.classList.remove('light-theme');
-            this.themeIcon.innerHTML = `
-                <circle cx="12" cy="12" r="5"></circle>
-                <line x1="12" y1="1" x2="12" y2="3"></line>
-                <line x1="12" y1="21" x2="12" y2="23"></line>
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-                <line x1="1" y1="12" x2="3" y2="12"></line>
-                <line x1="21" y1="12" x2="23" y2="12"></line>
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-            `;
-        } else {
-            this.isDarkMode = false;
-            document.body.classList.add('light-theme');
-            this.themeIcon.innerHTML = `
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-            `;
         }
     }
 
@@ -142,7 +116,7 @@ class WordorbitApp {
             statusEl.classList.add('loading');
             statusEl.classList.remove('connected');
         } else if (this.useFileSystem && this.directoryHandle) {
-            statusEl.textContent = `📁 已连接: ${this.directoryHandle.name}`;
+            statusEl.textContent = `已连接: ${this.directoryHandle.name}`;
             statusEl.classList.add('connected');
             statusEl.classList.remove('loading');
         } else {
@@ -159,12 +133,7 @@ class WordorbitApp {
         
         await this.scanDirectory(this.directoryHandle, null);
         
-        // If no notes found, create sample data
-        if (this.notes.length === 0) {
-            await this.createSampleDataInFS();
-        } else {
-            this.saveData(); // Update localStorage cache
-        }
+        this.saveData(); // Update localStorage cache
         
         this.renderFileTree();
         
@@ -256,7 +225,6 @@ class WordorbitApp {
                 const frontmatter = `---
 tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
 ---
-
 `;
                 content = frontmatter + note.content;
             }
@@ -422,37 +390,7 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
         }
     }
     
-    async createSampleDataInFS() {
-        const welcomeNote = {
-            id: this.generateId(),
-            title: '欢迎使用 Wordorbit',
-            content: '# 欢迎使用 Wordorbit!\n\n这是一个轻量级的 Markdown 笔记应用，数据直接保存在你选择的本地文件夹中。\n\n## 主要功能\n\n- ✅ Markdown 实时预览\n- ✅ 双链笔记 (使用 [[笔记标题]])\n- ✅ 本地文件系统存储\n- ✅ 全文搜索\n\n## 快速开始\n\n1. 点击「选择文件夹」连接到你的本地文件夹\n2. 点击左侧「+」按钮创建新笔记\n3. 使用 [[笔记标题]] 创建双链链接\n\n## 双链链接示例\n\n尝试点击这里：[[另一篇笔记]]',
-            tags: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            folderId: null
-        };
 
-        const anotherNote = {
-            id: this.generateId(),
-            title: '另一篇笔记',
-            content: '# 另一篇笔记\n\n这是另一篇示例笔记，用来演示双链链接功能。\n\n返回：[[欢迎使用 Wordorbit]]',
-            tags: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            folderId: null
-        };
-
-        this.notes = [welcomeNote, anotherNote];
-        this.folders = [];
-        
-        // Save to files
-        for (const note of this.notes) {
-            await this.saveNoteToFile(note);
-        }
-        
-        this.saveData();
-    }
 
     // ============================================
     // Data Management
@@ -460,15 +398,12 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
 
     loadData() {
         this.useFileSystem = localStorage.getItem('wordorbit_use_fs') === 'true';
-        this.directoryHandle = null; // File handles can't be persisted, need to re-select
+        this.directoryHandle = null;
         const stored = localStorage.getItem('wordorbit_data');
         if (stored) {
             const data = JSON.parse(stored);
             this.notes = data.notes || [];
             this.folders = data.folders || [];
-        } else {
-            // Initialize with sample data
-            this.createSampleData();
         }
     }
 
@@ -487,31 +422,7 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
         localStorage.setItem('wordorbit_data', JSON.stringify(dataToSave));
     }
 
-    createSampleData() {
-        const welcomeNote = {
-            id: this.generateId(),
-            title: '欢迎使用 Wordorbit',
-            content: '# 欢迎使用 Wordorbit!\n\n这是一个轻量级的 Markdown 笔记应用。\n\n## 📁 使用本地文件系统\n\n点击顶部的「选择文件夹」按钮，选择一个本地文件夹，笔记就会直接保存为 .md 文件！\n\n## 主要功能\n\n- ✅ Markdown 实时预览\n- ✅ 双链笔记 (使用 [[笔记标题]])\n- ✅ 本地文件系统存储\n- ✅ 全文搜索\n\n## 快速开始\n\n1. 点击「选择文件夹」连接到本地文件夹\n2. 点击左侧「+」按钮创建新笔记\n3. 使用 [[笔记标题]] 创建双链链接\n\n## 双链链接示例\n\n尝试点击这里：[[另一篇笔记]]',
-            tags: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            folderId: null
-        };
 
-        const anotherNote = {
-            id: this.generateId(),
-            title: '另一篇笔记',
-            content: '# 另一篇笔记\n\n这是另一篇示例笔记，用来演示双链链接功能。\n\n返回：[[欢迎使用 Wordorbit]]',
-            tags: [],
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            folderId: null
-        };
-
-        this.notes = [welcomeNote, anotherNote];
-        this.folders = [];
-        this.saveData();
-    }
 
     generateId() {
         return 'note_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
@@ -554,15 +465,14 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
         this.toggleRightBtn = document.getElementById('toggleRightBtn');
         
         // Actions
+        this.selectDirBtn = document.getElementById('selectDirBtn');
         this.newNoteBtn = document.getElementById('newNoteBtn');
         this.newFolderBtn = document.getElementById('newFolderBtn');
         this.saveBtn = document.getElementById('saveBtn');
         this.deleteBtn = document.getElementById('deleteBtn');
-        this.themeToggleBtn = document.getElementById('themeToggleBtn');
-        this.themeIcon = document.getElementById('themeIcon');
         this.helpBtn = document.getElementById('helpBtn');
         this.fileTree = document.getElementById('fileTree');
-        this.fileTreeContainer = document.getElementById('fileTree'); // file-tree itself is scrollable
+        this.fileTreeContainer = this.fileTree;
         this.tagInput = document.getElementById('tagInput');
         this.tagsList = document.getElementById('tagsList');
         
@@ -601,6 +511,7 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
         this.toggleRightBtn.addEventListener('click', () => this.togglePreview());
         
         // Buttons
+        this.selectDirBtn.addEventListener('click', () => this.selectDirectory());
         this.newNoteBtn.addEventListener('click', (e) => {
             e.stopPropagation();
             this.createNewNote();
@@ -611,13 +522,18 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
         });
         this.saveBtn.addEventListener('click', () => this.saveCurrentNote());
         this.deleteBtn.addEventListener('click', () => this.showDeleteModal());
-        this.themeToggleBtn.addEventListener('click', () => this.toggleTheme());
         this.helpBtn.addEventListener('click', () => this.showHelp());
         
         // Delete modal
         this.deleteModalClose.addEventListener('click', () => this.closeDeleteModal());
         this.deleteCancelBtn.addEventListener('click', () => this.closeDeleteModal());
-        this.deleteConfirmBtn.addEventListener('click', () => this.confirmDeleteNote());
+        this.deleteConfirmBtn.addEventListener('click', () => {
+            if (this.folderToDelete) {
+                this.confirmDeleteFolder();
+            } else {
+                this.confirmDeleteNote();
+            }
+        });
         
         // Close modal when clicking outside
         this.deleteModal.addEventListener('click', (e) => {
@@ -665,12 +581,15 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
         
         // Keyboard shortcuts
         document.addEventListener('keydown', (e) => this.handleKeyboard(e));
-        
+
         // Click outside to close context menu
         document.addEventListener('click', () => this.closeContextMenu());
-        
+
         // File tree click handler
         this.fileTree.addEventListener('click', (e) => this.handleFileTreeClick(e));
+
+        // File tree context menu (right-click) handler
+        this.fileTree.addEventListener('contextmenu', (e) => this.handleFileTreeContextMenu(e));
         
         // Drag and drop handlers
         this.fileTree.addEventListener('dragstart', (e) => this.handleDragStart(e));
@@ -771,6 +690,17 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
             this.tagFilterMode = false;
             this.currentTagFilters = [];
             this.renderFileTree();
+        }
+    }
+
+    handleFileTreeContextMenu(e) {
+        const folderHeader = e.target.closest('.folder-header');
+        if (folderHeader) {
+            const folderId = folderHeader.dataset.folderId;
+            if (folderId) {
+                this.showContextMenu(e, folderId);
+            }
+            return;
         }
     }
     
@@ -900,134 +830,33 @@ tags: [${note.tags.map(t => `"${t}"`).join(', ')}]
         }
     }
 
-    toggleTheme() {
-        this.isDarkMode = !this.isDarkMode;
-        
-        if (this.isDarkMode) {
-            document.body.classList.remove('light-theme');
-            this.themeIcon.innerHTML = `
-                <circle cx="12" cy="12" r="5"></circle>
-                <line x1="12" y1="1" x2="12" y2="3"></line>
-                <line x1="12" y1="21" x2="12" y2="23"></line>
-                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
-                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
-                <line x1="1" y1="12" x2="3" y2="12"></line>
-                <line x1="21" y1="12" x2="23" y2="12"></line>
-                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
-                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
-            `;
-        } else {
-            document.body.classList.add('light-theme');
-            this.themeIcon.innerHTML = `
-                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
-            `;
-        }
-        
-        // Save theme preference
-        localStorage.setItem('wordorbit_theme', this.isDarkMode ? 'dark' : 'light');
-    }
-
-    showHelp() {
+    async showHelp() {
         // Clear current selection
         this.currentNoteId = null;
         this.currentFolderId = null;
-        
-        const helpContent = `# Markdown 基础语法指南
 
-## 标题
+        let helpContent = '';
 
-使用 \`#\` 创建标题，1-6个 \`#\` 分别对应1-6级标题：
+        try {
+            // Try to fetch the help document from the server
+            const response = await fetch('./markdown-help.md');
+            if (response.ok) {
+                helpContent = await response.text();
+            } else {
+                throw new Error('Failed to load help document');
+            }
+        } catch (error) {
+            helpContent = '# Markdown 帮助文档\n\n帮助文档加载失败，请确保 markdown-help.md 文件存在。';
+        }
 
-\`\`\`markdown
-# 一级标题
-## 二级标题
-### 三级标题
-#### 四级标题
-##### 五级标题
-###### 六级标题
-\`\`\`
-
-## 文本样式
-
-**粗体文本** 或 __粗体文本__
-
-*斜体文本* 或 _斜体文本_
-
-~~删除线文本~~
-
-## 列表
-
-### 无序列表
-
-- 第一项
-- 第二项
-- 第三项
-
-### 有序列表
-
-1. 第一项
-2. 第二项
-3. 第三项
-
-## 链接
-
-[链接文本](https://www.baidu.com)
-
-## 图片
-
-![图片描述](https://www.baidu.com/img/PCtm_d9c8750bed0b3c7d089fa7d55720d6cf.png)
-
-## 代码
-
-行内代码：\`代码内容\`
-
-代码块：
-
-\`\`\`javascript
-function hello() {
-    console.log('Hello World!');
-}
-\`\`\`
-
-## 引用
-
-> 这是一段引用文本
-> 可以有多行
-
-## 表格
-
-| 列1 | 列2 | 列3 |
-|------|------|------|
-| A1 | B1 | C1 |
-| A2 | B2 | C2 |
-
-## 水平线
-
----
-
-## 任务列表
-
-- [x] 已完成的任务
-- [ ] 未完成的任务
-- [ ] 另一个未完成的任务
-
-## 双链笔记
-
-在 Wordorbit 中，你可以使用双括号创建内部链接：
-
-[[另一篇笔记]]
-
-这样会自动链接到你的另一篇笔记！
-`;
-        
         // Set help content to editor
-        this.noteTitleInput.value = '📖 Markdown 帮助文档';
+        this.noteTitleInput.value = 'Markdown 帮助文档';
         this.editor.value = helpContent;
         this.renderPreview();
-        
+
         // Render file tree (clear selection)
         this.renderFileTree();
-        
+
         // Ensure preview is visible
         if (this.previewCollapsed) {
             this.togglePreview();
@@ -1125,12 +954,16 @@ function hello() {
 
     showDeleteModal() {
         if (!this.currentNoteId) return;
-        
+
+        this.folderToDelete = null;
+        this.deleteModal.querySelector('.modal-title').textContent = '确认删除';
+        this.deleteModal.querySelector('.delete-warning-text').textContent = '此操作不可撤销，确定要删除这篇笔记吗？';
         this.deleteModal.classList.add('show');
     }
-    
+
     closeDeleteModal() {
         this.deleteModal.classList.remove('show');
+        this.folderToDelete = null;
     }
     
     showInputModal(title, placeholder, callback) {
@@ -1218,6 +1051,185 @@ function hello() {
             this.saveData();
             this.renderFileTree();
         });
+    }
+
+    async renameFolder(folderId, newName) {
+        const folder = this.folders.find(f => f.id === folderId);
+        if (!folder || !newName || newName === folder.name) return;
+
+        const oldName = folder.name;
+
+        if (this.useFileSystem && this.directoryHandle && folder.dirHandle) {
+            try {
+                let parentDirHandle;
+                if (folder.parentId) {
+                    const parentFolder = this.folders.find(f => f.id === folder.parentId);
+                    parentDirHandle = parentFolder?.dirHandle || this.directoryHandle;
+                } else {
+                    parentDirHandle = this.directoryHandle;
+                }
+
+                const newFolderHandle = await parentDirHandle.getDirectoryHandle(newName, { create: true });
+                await this.moveFolderContents(folder, newFolderHandle);
+
+                try {
+                    await parentDirHandle.removeEntry(oldName, { recursive: true });
+                } catch (deleteErr) {
+                    console.log('Could not delete old folder:', deleteErr);
+                }
+
+                folder.dirHandle = newFolderHandle;
+                this.showToast('文件夹已重命名');
+            } catch (err) {
+                console.error('Error renaming folder:', err);
+                this.showToast('重命名文件夹失败');
+                return;
+            }
+        }
+
+        folder.name = newName;
+        this.saveData();
+        this.renderFileTree();
+    }
+
+    showRenameFolderModal(folderId) {
+        const folder = this.folders.find(f => f.id === folderId);
+        if (!folder) return;
+
+        this.showInputModal('重命名文件夹', '输入新的文件夹名称...', (newName) => {
+            if (newName && newName.trim()) {
+                this.renameFolder(folderId, newName.trim());
+            }
+        });
+        this.inputModalInput.value = folder.name;
+        this.inputModalInput.select();
+    }
+
+    showDeleteFolderModal(folderId) {
+        const folder = this.folders.find(f => f.id === folderId);
+        if (!folder) return;
+
+        this.folderToDelete = folderId;
+        this.deleteModal.querySelector('.modal-title').textContent = '删除文件夹';
+        this.deleteModal.querySelector('.delete-warning-text').textContent = 
+            `确定要删除文件夹「${folder.name}」吗？此操作会同时删除文件夹内的所有笔记和子文件夹，且不可撤销。`;
+        this.deleteModal.classList.add('show');
+    }
+
+    async confirmDeleteFolder() {
+        const folderId = this.folderToDelete;
+        if (!folderId) return;
+
+        const folder = this.folders.find(f => f.id === folderId);
+        if (!folder) {
+            this.closeDeleteModal();
+            return;
+        }
+
+        if (this.useFileSystem && this.directoryHandle && folder.dirHandle) {
+            try {
+                let parentDirHandle;
+                if (folder.parentId) {
+                    const parentFolder = this.folders.find(f => f.id === folder.parentId);
+                    parentDirHandle = parentFolder?.dirHandle || this.directoryHandle;
+                } else {
+                    parentDirHandle = this.directoryHandle;
+                }
+                await parentDirHandle.removeEntry(folder.name, { recursive: true });
+            } catch (err) {
+                console.error('Error deleting folder from file system:', err);
+            }
+        }
+
+        this.deleteFolderRecursive(folderId);
+
+        if (this.currentFolderId === folderId) {
+            this.currentFolderId = null;
+        }
+        if (this.currentNoteId && !this.notes.find(n => n.id === this.currentNoteId)) {
+            this.currentNoteId = null;
+            this.noteTitleInput.value = '';
+            this.editor.value = '';
+            this.renderPreview();
+            this.renderTags();
+        }
+
+        this.folderToDelete = null;
+        this.saveData();
+        this.renderFileTree();
+        this.closeDeleteModal();
+        this.showToast('文件夹已删除');
+
+        if (this.notes.length > 0 && !this.currentNoteId) {
+            this.openNote(this.notes[0].id);
+        }
+    }
+
+    deleteFolderRecursive(folderId) {
+        const subFolders = this.folders.filter(f => f.parentId === folderId);
+        subFolders.forEach(subFolder => {
+            this.deleteFolderRecursive(subFolder.id);
+        });
+
+        this.notes = this.notes.filter(n => n.folderId !== folderId);
+        this.folders = this.folders.filter(f => f.id !== folderId);
+    }
+
+    closeContextMenu() {
+        const existing = document.querySelector('.context-menu');
+        if (existing) existing.remove();
+    }
+
+    showContextMenu(e, folderId) {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeContextMenu();
+
+        const menu = document.createElement('div');
+        menu.className = 'context-menu';
+        menu.innerHTML = `
+            <div class="context-menu-item" data-action="rename">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                </svg>
+                重命名
+            </div>
+            <div class="context-menu-item danger" data-action="delete">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                </svg>
+                删除
+            </div>
+        `;
+
+        menu.style.left = e.clientX + 'px';
+        menu.style.top = e.clientY + 'px';
+
+        menu.querySelectorAll('.context-menu-item').forEach(item => {
+            item.addEventListener('click', () => {
+                const action = item.dataset.action;
+                this.closeContextMenu();
+                if (action === 'rename') {
+                    this.showRenameFolderModal(folderId);
+                } else if (action === 'delete') {
+                    this.showDeleteFolderModal(folderId);
+                }
+            });
+        });
+
+        document.body.appendChild(menu);
+
+        setTimeout(() => {
+            const rect = menu.getBoundingClientRect();
+            if (rect.right > window.innerWidth) {
+                menu.style.left = (e.clientX - rect.width) + 'px';
+            }
+            if (rect.bottom > window.innerHeight) {
+                menu.style.top = (e.clientY - rect.height) + 'px';
+            }
+        }, 0);
     }
 
     // ============================================
@@ -1602,9 +1614,6 @@ function hello() {
         if (e.key === 'Escape') {
             this.closeSearch();
             this.closeTagsPanel();
-            this.tagFilterMode = false;
-            this.currentTagFilter = null;
-            this.renderFileTree();
         }
     }
 
@@ -1634,12 +1643,6 @@ function hello() {
         this.renderFileTree();
     }
 
-    clearTagFilter() {
-        this.tagFilterMode = false;
-        this.currentTagFilters = [];
-        this.renderFileTree();
-    }
-    
     removeTagFilter(tag) {
         this.currentTagFilters = this.currentTagFilters.filter(t => t !== tag);
         
@@ -1655,18 +1658,6 @@ function hello() {
     // ============================================
     // Utilities
     // ============================================
-
-    debounce(func, wait) {
-        let timeout;
-        return function executedFunction(...args) {
-            const later = () => {
-                clearTimeout(timeout);
-                func(...args);
-            };
-            clearTimeout(timeout);
-            timeout = setTimeout(later, wait);
-        };
-    }
 
     escapeHtml(text) {
         const div = document.createElement('div');
@@ -1702,11 +1693,6 @@ function hello() {
             toast.style.animation = 'slideOut 0.3s ease';
             setTimeout(() => toast.remove(), 300);
         }, 2000);
-    }
-
-    closeContextMenu() {
-        const existing = document.querySelector('.context-menu');
-        if (existing) existing.remove();
     }
 
     // ============================================
@@ -1995,13 +1981,7 @@ function hello() {
         
         const totalHeight = flatTree.length * this.itemHeight;
         const offsetY = startIndex * this.itemHeight;
-        
-        // Log performance info periodically
-        if (Math.random() < 0.05) { // 5% sampling to avoid spam
-            const duration = performance.now() - start;
-            console.log(`[Wordorbit Perf] Tree render: ${duration.toFixed(2)}ms, Items: ${flatTree.length}, Rendered: ${endIndex - startIndex}`);
-        }
-        
+
         let html = '';
         
         // Add tag filter header if needed
@@ -2130,57 +2110,6 @@ style.textContent = `
     }
 `;
 document.head.appendChild(style);
-
-// Delegate file tree click events
-document.addEventListener('click', (e) => {
-    // Click on tag to filter
-    const tagItem = e.target.closest('.tree-item-tag[data-tag]');
-    if (tagItem) {
-        e.stopPropagation();
-        const tag = tagItem.dataset.tag;
-        window.wordorbit.filterByTag(tag);
-    }
-    
-    // Clear tag filter
-    const clearTagFilter = e.target.closest('#clearTagFilter');
-    if (clearTagFilter) {
-        window.wordorbit.clearTagFilter();
-    }
-    
-    // Open note (only if not clicking a tag)
-    const noteItem = e.target.closest('.tree-item[data-note-id]');
-    if (noteItem && !e.target.closest('.tree-item-tag')) {
-        const noteId = noteItem.dataset.noteId;
-        window.wordorbit.openNote(noteId);
-    }
-    
-    // Toggle folder
-    const folderToggle = e.target.closest('.folder-toggle');
-    if (folderToggle) {
-        const folderHeader = folderToggle.closest('.folder-header');
-        const folderId = folderHeader.dataset.folderId;
-        if (folderId) {
-            window.wordorbit.toggleFolder(folderId);
-        }
-    }
-    
-    // Click folder header to toggle
-    const folderHeader = e.target.closest('.folder-header');
-    if (folderHeader && !folderToggle) { // Not clicking toggle button
-        const folderId = folderHeader.dataset.folderId;
-        if (folderId) {
-            window.wordorbit.toggleFolder(folderId);
-        }
-    }
-    
-    // Select directory
-    const selectDirBtn = e.target.closest('#selectDirBtn');
-    if (selectDirBtn) {
-        window.wordorbit.selectDirectory();
-    }
-    
-
-});
 
 // Initialize app when DOM is ready
 document.addEventListener('DOMContentLoaded', () => {
